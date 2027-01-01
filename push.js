@@ -100,6 +100,27 @@ async function run() {
     }
   }
 
+  // friend requests: socialLinks/<target uid>/<requester uid> = "pending"
+  const links = (await dbGet("/socialLinks", t)) || {};
+  for (const uid of Object.keys(links)) {
+    const mine = links[uid] || {};
+    for (const who of Object.keys(mine)) {
+      const key = "f:" + uid + ":" + who;
+      const pending = mine[who] === "pending";
+      if (!pending) {
+        if (st[key] !== undefined) { delete st[key]; dirty = true; }
+        continue;
+      }
+      if (st[key] === undefined) {
+        st[key] = 1; dirty = true;
+        if (who && who !== uid) {
+          const tk = await fcmOf(uid);
+          if (tk) await push(t, tk, "طلب صداقة", (await nameOf(who)) + " أرسل ليك طلب صداقة", { page: "friends" });
+        }
+      }
+    }
+  }
+
   const notices = (await dbGet("/socialNotices", t)) || {};
   for (const uid of Object.keys(notices)) {
     let mx = Number(st["s:" + uid] || 0), top = mx, hits = [];
@@ -108,7 +129,7 @@ async function run() {
         const n = notices[uid][who][nid] || {};
         const ts = Number(n.at || 0);
         if (ts > top) top = ts;
-        if (ts > mx) hits.push({ who, type: String(n.type || ""), ts });
+        if (ts > mx) hits.push({ who, type: String(n.type || ""), ts, post: String(n.post || "") });
       }
     }
     if (top > mx) {
@@ -117,7 +138,7 @@ async function run() {
       if (tk && hits.length) {
         const h = hits[hits.length - 1];
         const title = h.type === "comment" ? "علق على منشورك" : "أعجب بمنشورك";
-        await push(t, tk, "ونسة", (await nameOf(h.who)) + " " + title, {});
+        await push(t, tk, "ونسة", (await nameOf(h.who)) + " " + title, h.post ? { post: h.post } : {});
       }
     }
   }
