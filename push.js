@@ -5,6 +5,7 @@ const SA = JSON.parse(process.env.WANSA_SA || "{}");
 const PR = "http" + "s:" + "//";
 const DB = PR + "wansa-a8e37-default-rtdb.firebaseio.com";
 const PROJECT = "wansa-a8e37";
+const CHANNEL_ID = "wansa_msgs3";
 const SCOPE = PR + "www.googleapis.com/auth/firebase.database " + PR + "www.googleapis.com/auth/firebase.messaging";
 
 function b64(buf) {
@@ -36,7 +37,8 @@ async function dbGet(path, t) {
 
 async function push(t, fcmToken, title, body, extra) {
   try {
-    const msg = { message: { token: fcmToken, notification: { title: title, body: body }, android: { priority: "HIGH" }, data: extra || {} } };
+    const data = Object.assign({ channel_id: CHANNEL_ID }, extra || {});
+    const msg = { message: { token: fcmToken, notification: { title: title, body: body }, android: { priority: "HIGH", notification: { channel_id: CHANNEL_ID } }, data: data } };
     const r = await fetch(PR + "fcm.googleapis.com/v1/projects/" + PROJECT + "/messages:send", {
       method: "POST",
       headers: { Authorization: "Bearer " + t, "Content-Type": "application/json" },body: JSON.stringify(msg)
@@ -95,6 +97,36 @@ async function run() {
           if (tk) {
             const gname = (await dbGet("/groups/" + gid + "/name", t)) || "مجموعة";
             await push(t, tk, gname, (await nameOf(from)) + ": " + String(v.last || "رسالة جديدة"), { gid: gid });}
+        }
+      }
+    }
+  }
+
+  // channel posts: chanSubs/<cid>/<uid> = true (subscribers), chanPosts/<cid>/<postId> = { at, text, by }
+  const chanSubs = (await dbGet("/chanSubs", t)) || {};
+  for (const cid of Object.keys(chanSubs)) {
+    const members = chanSubs[cid] || {};
+    const subsList = Object.keys(members).filter(function (u) { return members[u]; });
+    if (!subsList.length) continue;
+    const posts = (await dbGet("/chanPosts/" + cid, t)) || {};
+    let latest = 0, lastPost = null;
+    for (const pid of Object.keys(posts)) {
+      const p = posts[pid] || {};
+      const at = Number(p.at || 0);
+      if (at > latest) { latest = at; lastPost = p; }
+    }
+    if (!lastPost || latest <= 0) continue;
+    const cname = (await dbGet("/channels/" + cid + "/name", t)) || "قناة";
+    const by = String(lastPost.by || "");
+    const preview = String(lastPost.text || "").trim() || (lastPost.img ? "صورة" : "منشور جديد");
+    for (const uid of subsList) {
+      const key = "ch:" + uid + ":" + cid;
+      if (st[key] === undefined) { st[key] = latest; dirty = true; continue; }
+      if (latest > st[key]) {
+        st[key] = latest; dirty = true;
+        if (by && by !== uid) {
+          const tk = await fcmOf(uid);
+          if (tk) await push(t, tk, cname, preview, { cid: cid });
         }
       }
     }
